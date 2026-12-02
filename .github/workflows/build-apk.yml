@@ -31,15 +31,12 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-PRO
-          name: KAZUMA Music Master v1.0.0-PRO
+          tag_name: v1.0.1
+          name: KAZUMA Music Master v1.0.1
           body: |
-            ## KAZUMA MUSIC MASTER v1.0.0-PRO
-            - Galaxy S23 Ultra 최적화
-            - Kotlin + Jetpack Compose
-            - Media3 ExoPlayer 하이엔드 오디오 엔진
-            - 10-Band Studio Equalizer & DSP
-            - AMOLED Black Metal Luxury UI
+            ## KAZUMA MUSIC MASTER v1.0.1
+            - Black Metal Compose 플레이어 데모 화면
+            - 재생 및 탐색 UI (오디오 재생 기능 미연결)
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
