@@ -1,4 +1,7 @@
 package com.kazuma.music.master
+import android.graphics.Color as AndroidColor
+
+
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,6 +27,10 @@ import androidx.compose.ui.unit.sp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+                window.decorView.setBackgroundColor(AndroidColor.BLACK)
+                window.statusBarColor = AndroidColor.BLACK
+                window.navigationBarColor = AndroidColor.BLACK
         setContent {
             KazumaPlayerTheme {
                 KazumaMainScreen()
