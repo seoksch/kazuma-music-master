@@ -1,18 +1,20 @@
 package com.kazuma.music.master
-import android.graphics.Color as AndroidColor
 
-
-
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,199 +22,103 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-                window.decorView.setBackgroundColor(AndroidColor.BLACK)
-                window.statusBarColor = AndroidColor.BLACK
-                window.navigationBarColor = AndroidColor.BLACK
-        setContent {
-            KazumaPlayerTheme {
-                KazumaMainScreen()
-            }
-        }
+        window.setStatusBarColor(android.graphics.Color.BLACK)
+        window.setNavigationBarColor(android.graphics.Color.BLACK)
+        setContent { KazumaPlayerTheme { KazumaMainScreen() } }
     }
 }
 
 @Composable
 fun KazumaPlayerTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = Color.Black,
-            surface = Color(0xFF0F1015),
-            primary = Color(0xFF0066FF)
-        ),
-        content = content
-    )
+    MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF05070B), surface = Color(0xFF121720), primary = Color(0xFF00C8FF)), content = content)
 }
 
 @Composable
 fun KazumaMainScreen() {
-    val pureBlack = Color(0xFF000000)
-    val sapphireBlue = Color(0xFF0066FF)
-    val cyanGlow = Color(0xFF00E5FF)
-    val silverPrimary = Color(0xFFE5E7EB)
-    val silverMuted = Color(0xFF888B96)
-    val metalCard = Color(0xFF12141A)
-
+    val context = LocalContext.current
+    val player = remember { ExoPlayer.Builder(context.applicationContext).build() }
+    var trackName by remember { mutableStateOf("음악을 선택해 주세요") }
     var isPlaying by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0.35f) }
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = pureBlack
-    ) {
-        Column(
-            modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp)
-            .systemBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // 상단 헤더
-            Row(
-                modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = silverPrimary)
-                Text(
-                    text = "KAZUMA MUSIC MASTER",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Black,
-                    color = cyanGlow,
-                    letterSpacing = 2.sp
-                )
-                Icon(Icons.Default.GraphicEq, contentDescription = "EQ", tint = sapphireBlue)
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
             }
-
-            // 대형 앨범 플레이트
-            Box(
-                modifier = Modifier
-                .size(300.dp)
-                .clip(RoundedCornerShape(32.dp))
-                .background(metalCard)
-                .border(
-                    1.5.dp,
-                    Brush.linearGradient(listOf(Color(0xFF3E414D), Color(0xFF16171B))),
-                    RoundedCornerShape(32.dp)
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = sapphireBlue,
-                    modifier = Modifier.size(110.dp)
-                )
-            }
-
-            // 트랙 메타데이터
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.Start
-            ) {
-                Text(
-                    text = "KAZUMA Master Demo Track",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Black,
-                    color = silverPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Galaxy S23 Ultra • FLAC 24bit/96kHz",
-                    fontSize = 14.sp,
-                    color = silverMuted
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = Color(0xFF14171F),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, sapphireBlue)
-                ) {
-                    Text(
-                        text = "HI-RES AUDIO PRO",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = cyanGlow,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener); player.release() }
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            if (player.duration > 0L) durationMs = player.duration
+            delay(500)
+        }
+    }
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            trackName = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/') ?: "선택한 음악"
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            player.play()
+        }
+    }
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val cyan = Color(0xFF00D9FF)
+    val muted = Color(0xFF9AA6B5)
+    Surface(Modifier.fillMaxSize(), color = Color(0xFF05070B)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+            Text("KAZUMA MUSIC MASTER", color = cyan, fontSize = 14.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(250.dp).clip(RoundedCornerShape(32.dp)).background(Brush.linearGradient(listOf(Color(0xFF182536), Color(0xFF0B1018)))), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = cyan, modifier = Modifier.size(100.dp))
+                }
+                Spacer(Modifier.height(28.dp))
+                Text(trackName, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                Spacer(Modifier.height(8.dp))
+                Text(if (player.mediaItemCount > 0) "기기에서 선택한 오디오" else "로컬 음악 플레이어", color = muted, fontSize = 14.sp)
+                Spacer(Modifier.height(22.dp))
+                Slider(value = progress, onValueChange = { value -> if (durationMs > 0L) player.seekTo((value * durationMs).toLong()) }, enabled = durationMs > 0L, colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan, inactiveTrackColor = Color(0xFF27313D)))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(positionMs), color = muted, fontSize = 12.sp)
+                    Text(formatTime(durationMs), color = muted, fontSize = 12.sp)
                 }
             }
-
-            // 탐색 슬라이더
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Slider(
-                    value = progress,
-                    onValueChange = { progress = it },
-                    colors = SliderDefaults.colors(
-                        thumbColor = cyanGlow,
-                        activeTrackColor = sapphireBlue,
-                        inactiveTrackColor = Color(0xFF22242C)
-                    )
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("01:24", fontSize = 12.sp, color = silverMuted)
-                    Text("03:58", fontSize = 12.sp, color = silverMuted)
-                }
-            }
-
-            // 재생 컨트롤 버튼
-            Row(
-                modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = {}) {
-                    Icon(Icons.Default.Shuffle, "Shuffle", tint = silverMuted)
-                }
-                IconButton(onClick = {}, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Default.SkipPrevious, "Previous", tint = silverPrimary, modifier = Modifier.size(36.dp))
-                }
-
-                // 재생/일시정지 네온 버튼
-                Box(
-                    modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(listOf(cyanGlow, sapphireBlue))
-                    ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    IconButton(
-                        onClick = { isPlaying = !isPlaying },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Toggle",
-                            tint = Color.Black,
-                            modifier = Modifier.size(38.dp)
-                        )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FilledIconButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF172432), contentColor = cyan)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("기기에서 음악 선택", fontWeight = FontWeight.Bold)
                     }
                 }
-
-                IconButton(onClick = {}, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Default.SkipNext, "Next", tint = silverPrimary, modifier = Modifier.size(36.dp))
-                }
-                IconButton(onClick = {}) {
-                    Icon(Icons.Default.Repeat, "Repeat", tint = silverMuted)
+                Spacer(Modifier.height(18.dp))
+                FilledIconButton(onClick = { if (player.isPlaying) player.pause() else if (player.mediaItemCount > 0) player.play() }, modifier = Modifier.size(76.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = cyan, contentColor = Color.Black)) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "일시정지" else "재생", modifier = Modifier.size(42.dp))
                 }
             }
         }
     }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
