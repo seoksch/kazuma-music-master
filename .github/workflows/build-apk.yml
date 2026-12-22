@@ -17,12 +17,12 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: "temurin"
+          java-version: "17"
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: "8.7"
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
       - name: Upload Artifact
@@ -33,13 +33,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.5
-          name: KAZUMA Music Master v1.0.5
+          tag_name: v1.0.6
+          name: KAZUMA Music Master v1.0.6
           body: |
-            ## KAZUMA MUSIC MASTER v1.0.5
-            - Room 기반 음악 라이브러리 저장 및 불러오기
-            - 기기 로컬 음악 파일 선택 및 재생
-            - 런처 아이콘 적용
+            ## KAZUMA MUSIC MASTER v1.0.6
+            - 실제 기기 오디오 세션에 연결되는 10밴드 이퀄라이저
+            - 주파수별 -12 dB~+12 dB 조절 및 켜기/끄기
+            - 기기별 실제 EQ 밴드 수와 지원 상태 표시
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
