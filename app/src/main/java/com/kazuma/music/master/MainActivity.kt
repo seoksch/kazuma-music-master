@@ -1,5 +1,6 @@
 package com.kazuma.music.master
 
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,9 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,7 +40,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+private val EQ_FREQUENCIES_HZ = listOf(31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,15 +72,22 @@ fun KazumaMainScreen() {
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
+    var audioSessionId by remember { mutableIntStateOf(player.audioSessionId) }
+    var eqEngine by remember { mutableStateOf<Equalizer?>(null) }
+    var eqStatus by remember { mutableStateOf("음악을 재생하면 기기 EQ에 연결돼요") }
+    var eqEnabled by remember { mutableStateOf(true) }
+    var showEq by remember { mutableStateOf(false) }
+    val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
-    LaunchedEffect(dao) {
-        dao.observeAll().collect { tracks = it }
-    }
+    LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
+                if (playbackState == Player.STATE_READY) {
+                    durationMs = player.duration.coerceAtLeast(0L)
+                    audioSessionId = player.audioSessionId
+                }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 selectedUri = mediaItem?.localConfiguration?.uri?.toString()
@@ -82,6 +96,35 @@ fun KazumaMainScreen() {
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener); player.release() }
+    }
+    DisposableEffect(audioSessionId) {
+        val created = if (audioSessionId != 0) runCatching { Equalizer(0, audioSessionId) }.getOrNull() else null
+        eqEngine = created
+        eqStatus = when {
+            audioSessionId == 0 -> "음악을 재생하면 기기 EQ에 연결돼요"
+            created != null -> "기기 오디오 EQ 연결됨 · ${created.numberOfBands}개 실제 밴드"
+            else -> "이 기기에서 오디오 EQ를 사용할 수 없어요"
+        }
+        onDispose {
+            created?.release()
+            if (eqEngine === created) eqEngine = null
+        }
+    }
+    LaunchedEffect(eqEngine, eqEnabled, eqGains.toList()) {
+        val engine = eqEngine ?: return@LaunchedEffect
+        runCatching {
+            engine.setEnabled(eqEnabled)
+            if (eqEnabled) {
+                val range = engine.getBandLevelRange()
+                val nativeBandCount = engine.numberOfBands.toInt()
+                for (nativeBand in 0 until nativeBandCount) {
+                    val mapped = EQ_FREQUENCIES_HZ.indices.filter { index -> nearestNativeBand(engine, EQ_FREQUENCIES_HZ[index]) == nativeBand }
+                    val gainDb = if (mapped.isEmpty()) 0f else mapped.map { eqGains[it] }.average().toFloat()
+                    val level = (gainDb * 100f).roundToInt().coerceIn(range[0].toInt(), range[1].toInt())
+                    engine.setBandLevel(nativeBand.toShort(), level.toShort())
+                }
+            }
+        }.onFailure { eqStatus = "기기 EQ 설정을 적용하지 못했어요" }
     }
     LaunchedEffect(player) {
         while (true) {
@@ -127,7 +170,27 @@ fun KazumaMainScreen() {
                 Text(formatTime(positionMs), color = muted, fontSize = 12.sp)
                 Text(formatTime(durationMs), color = muted, fontSize = 12.sp)
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("10밴드 이퀄라이저", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showEq = !showEq }) { Text(if (showEq) "접기" else "조절", color = cyan) }
+                    Switch(checked = eqEnabled, onCheckedChange = { eqEnabled = it })
+                }
+            }
+            Text(eqStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
+            if (showEq) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EQ_FREQUENCIES_HZ.forEachIndexed { index, frequency ->
+                        Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(formatFrequency(frequency), color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Slider(value = eqGains[index], onValueChange = { eqGains[index] = it }, valueRange = -12f..12f, steps = 23, enabled = eqEnabled && eqEngine != null, modifier = Modifier.width(72.dp))
+                            Text("${eqGains[index].roundToInt()} dB", color = muted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("내 음악 라이브러리", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("${tracks.size}곡", color = muted, fontSize = 12.sp)
@@ -165,6 +228,17 @@ fun KazumaMainScreen() {
         }
     }
 }
+
+private fun nearestNativeBand(equalizer: Equalizer, targetHz: Int): Int? {
+    val count = equalizer.numberOfBands.toInt()
+    if (count <= 0) return null
+    return (0 until count).minByOrNull { band ->
+        val centerHz = (equalizer.getCenterFreq(band.toShort()) / 1000.0).coerceAtLeast(1.0)
+        abs(ln(centerHz / targetHz.toDouble()))
+    }
+}
+
+private fun formatFrequency(frequencyHz: Int): String = if (frequencyHz >= 1000) "${frequencyHz / 1000}k" else frequencyHz.toString()
 
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
