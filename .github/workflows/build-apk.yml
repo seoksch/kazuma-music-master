@@ -33,10 +33,11 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.6
-          name: KAZUMA Music Master v1.0.6
+          tag_name: v1.0.7
+          name: KAZUMA Music Master v1.0.7
           body: |
-            ## KAZUMA MUSIC MASTER v1.0.6
+            ## KAZUMA MUSIC MASTER v1.0.7
+            - 실시간 FFT 스펙트럼 시각화 추가
             - 실제 기기 오디오 세션에 연결되는 10밴드 이퀄라이저
             - 주파수별 -12 dB~+12 dB 조절 및 켜기/끄기
             - 기기별 실제 EQ 밴드 수와 지원 상태 표시
