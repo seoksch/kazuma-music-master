@@ -178,7 +178,8 @@ fun KazumaMainScreen() {
                     Switch(checked = eqEnabled, onCheckedChange = { eqEnabled = it })
                 }
             }
-            Text(eqStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())            SpectrumVisualizerPanel(player)
+            Text(eqStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
+            SpectrumVisualizerPanel(audioSessionId = audioSessionId, isPlaying = isPlaying)
             if (showEq) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EQ_FREQUENCIES_HZ.forEachIndexed { index, frequency ->
