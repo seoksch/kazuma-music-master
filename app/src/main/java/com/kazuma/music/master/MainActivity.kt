@@ -40,6 +40,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -77,6 +78,8 @@ fun KazumaMainScreen() {
     var eqStatus by remember { mutableStateOf("음악을 재생하면 기기 EQ에 연결돼요") }
     var eqEnabled by remember { mutableStateOf(true) }
     var showEq by remember { mutableStateOf(false) }
+    var lyricLines by remember { mutableStateOf(emptyList<LyricLine>()) }
+    var lyricLabel by remember { mutableStateOf("LRC 가사 없음") }
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
@@ -152,6 +155,21 @@ fun KazumaMainScreen() {
             scope.launch(Dispatchers.IO) { dao.upsert(LibraryTrack(uri.toString(), title)) }
         }
     }
+    val lyricPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "가사"
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { LrcParser.parse(LrcParser.decodeText(it)) }
+                    }.getOrNull().orEmpty()
+                }
+                lyricLines = loaded
+                lyricLabel = if (loaded.isEmpty()) "$name · 타임코드 가사가 없어요" else "$name · ${loaded.size}줄"
+            }
+        }
+    }
     val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val cyan = Color(0xFF00D9FF)
     val muted = Color(0xFF9AA6B5)
@@ -180,6 +198,21 @@ fun KazumaMainScreen() {
             }
             Text(eqStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
             SpectrumVisualizerPanel(audioSessionId = audioSessionId, isPlaying = isPlaying)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("싱크 가사 (LRC)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(lyricLabel, color = muted, fontSize = 11.sp)
+                }
+                TextButton(onClick = { lyricPicker.launch(arrayOf("text/*", "application/octet-stream")) }) {
+                    Text("가사 불러오기", color = cyan, fontSize = 12.sp)
+                }
+            }
+            if (lyricLines.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B1119))) {
+                    LyricsPanel(lines = lyricLines, positionMs = positionMs, modifier = Modifier.fillMaxSize())
+                }
+            }
             if (showEq) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EQ_FREQUENCIES_HZ.forEachIndexed { index, frequency ->
