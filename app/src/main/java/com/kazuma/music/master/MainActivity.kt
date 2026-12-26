@@ -1,5 +1,7 @@
 package com.kazuma.music.master
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Bundle
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -80,6 +83,8 @@ fun KazumaMainScreen() {
     var showEq by remember { mutableStateOf(false) }
     var lyricLines by remember { mutableStateOf(emptyList<LyricLine>()) }
     var lyricLabel by remember { mutableStateOf("LRC 가사 없음") }
+    var scanStatus by remember { mutableStateOf("기기 음악 폴더를 훑어 라이브러리에 담을 수 있어요") }
+    var scanning by remember { mutableStateOf(false) }
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
@@ -137,11 +142,32 @@ fun KazumaMainScreen() {
         }
     }
     fun playTrack(track: LibraryTrack) {
+        val queue = tracks.ifEmpty { listOf(track) }
+        val startIndex = queue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
         selectedUri = track.uri
         trackName = track.title
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(track.uri)))
+        player.setMediaItems(queue.map { MediaItem.fromUri(Uri.parse(it.uri)) }, startIndex, 0L)
         player.prepare()
         player.play()
+    }
+    fun scanDeviceMusic() {
+        if (scanning) return
+        scanning = true
+        scanStatus = "기기 음악을 찾는 중…"
+        scope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { DeviceMusicScanner.scan(context) }.getOrNull() }
+            if (found == null) {
+                scanStatus = "기기 음악 목록을 읽지 못했어요"
+            } else {
+                withContext(Dispatchers.IO) { found.forEach { dao.upsert(it.toLibraryTrack()) } }
+                scanStatus = if (found.isEmpty()) "기기에 조건에 맞는 음악 파일이 없어요"
+                else "기기에서 ${found.size}곡을 찾아 라이브러리에 담았어요"
+            }
+            scanning = false
+        }
+    }
+    val scanPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted: Boolean ->
+        if (granted) scanDeviceMusic() else scanStatus = "음악 파일 접근 권한을 허용해야 스캔할 수 있어요"
     }
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -226,8 +252,16 @@ fun KazumaMainScreen() {
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("내 음악 라이브러리", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f)) {
+                    Text("내 음악 라이브러리", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(scanStatus, color = muted, fontSize = 11.sp)
+                }
                 Text("${tracks.size}곡", color = muted, fontSize = 12.sp)
+                TextButton(onClick = {
+                    val permission = DeviceMusicScanner.requiredPermission()
+                    if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) scanDeviceMusic()
+                    else scanPermissionLauncher.launch(permission)
+                }, enabled = !scanning) { Text(if (scanning) "찾는 중…" else "기기 음악 스캔", color = cyan, fontSize = 12.sp) }
             }
             if (tracks.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
