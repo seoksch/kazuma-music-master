@@ -33,10 +33,12 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.8
-          name: KAZUMA Music Master v1.0.8
+          tag_name: v1.0.9
+          name: KAZUMA Music Master v1.0.9
           body: |
-            ## KAZUMA MUSIC MASTER v1.0.8
+            ## KAZUMA MUSIC MASTER v1.0.9
+            - 기기 음악 스캔(MediaStore) 추가: 폰에 저장된 음악을 한 번에 찾아 라이브러리에 담기
+            - 라이브러리 목록을 재생 목록으로 연결: 곡을 누르면 그 곡부터 다음 곡으로 이어 재생
             - 싱크 가사(LRC) 엔진 추가: 타임코드 가사 파서와 현재 줄 강조·자동 스크롤
             - 기기의 .lrc 가사 파일 불러오기 (UTF-8 / EUC-KR 자동 인식)
             - 실시간 FFT 스펙트럼 비주얼라이저
