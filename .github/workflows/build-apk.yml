@@ -23,6 +23,22 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+      - name: Set up Android NDK r27b
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27b
+      - name: Add Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust DSP core (libkazuma_dsp.so)
+        working-directory: rust/dsp-core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../app/src/main/jniLibs build --release --locked
+      - name: Verify native DSP libraries
+        run: ls -l app/src/main/jniLibs/*/libkazuma_dsp.so
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
       - name: Upload Artifact
@@ -33,16 +49,16 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.9
-          name: KAZUMA Music Master v1.0.9
+          tag_name: v1.1.0
+          name: KAZUMA Music Master v1.1.0
           body: |
-            ## KAZUMA MUSIC MASTER v1.0.9
-            - 기기 음악 스캔(MediaStore) 추가: 폰에 저장된 음악을 한 번에 찾아 라이브러리에 담기
-            - 라이브러리 목록을 재생 목록으로 연결: 곡을 누르면 그 곡부터 다음 곡으로 이어 재생
-            - 싱크 가사(LRC) 엔진 추가: 타임코드 가사 파서와 현재 줄 강조·자동 스크롤
-            - 기기의 .lrc 가사 파일 불러오기 (UTF-8 / EUC-KR 자동 인식)
-            - 실시간 FFT 스펙트럼 비주얼라이저
-            - 실제 기기 오디오 세션에 연결되는 10밴드 이퀄라이저 (-12 dB~+12 dB)
+            ## KAZUMA MUSIC MASTER v1.1.0
+            - Rust 네이티브 오디오 DSP 코어 추가 (rust/dsp-core): 10밴드 biquad 이퀄라이저 · 프리앰프 · 소프트 클리퍼
+            - ExoPlayer 재생 파이프라인(AudioProcessor)에 직접 연결: 재생 중인 모든 소리에 10밴드 EQ 실시간 적용
+            - 프리앰프 슬라이더 (-12 dB ~ +6 dB) 추가
+            - Rust DSP 코어 상태 표시(버전 · ABI · 자가진단), 네이티브 코어가 없으면 기기 EQ로 자동 대체
+            - arm64-v8a · armeabi-v7a · x86_64 네이티브 라이브러리 탑재
+            - 기기 음악 스캔(MediaStore) · 싱크 가사(LRC) · 실시간 FFT 스펙트럼 비주얼라이저
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
