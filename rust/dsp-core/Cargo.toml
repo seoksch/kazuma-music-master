@@ -1,0 +1,18 @@
+[package]
+name = "kazuma_dsp"
+version = "0.1.0"
+edition = "2021"
+description = "KAZUMA Music Master native audio DSP core (10-band EQ biquad engine)"
+
+[lib]
+name = "kazuma_dsp"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
