@@ -1,6 +1,7 @@
 package com.kazuma.music.master
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.audiofx.Equalizer
 import android.net.Uri
@@ -39,7 +40,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,7 +71,26 @@ fun KazumaPlayerTheme(content: @Composable () -> Unit) {
 @Composable
 fun KazumaMainScreen() {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context.applicationContext).build() }
+    val dspProcessor = remember { RustDspAudioProcessor() }
+    val dspReady = NativeDsp.ready
+    val dspStatus = remember {
+        when {
+            !NativeDsp.available -> "Rust DSP 라이브러리를 찾지 못해 기기 EQ로 동작해요"
+            NativeDsp.selfTestResult != 0 -> "Rust DSP 자가진단 실패(${NativeDsp.selfTestResult}) · 기기 EQ로 동작해요"
+            else -> "Rust DSP 코어 v${NativeDsp.version} · ${NativeDsp.abi} · 자가진단 통과"
+        }
+    }
+    val player = remember {
+        val renderers = object : DefaultRenderersFactory(context.applicationContext) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain(dspProcessor))
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+        }
+        ExoPlayer.Builder(context.applicationContext).setRenderersFactory(renderers).build()
+    }
     val dao = remember { KazumaDatabase.getInstance(context).libraryTrackDao() }
     val scope = rememberCoroutineScope()
     var tracks by remember { mutableStateOf(emptyList<LibraryTrack>()) }
@@ -80,6 +103,7 @@ fun KazumaMainScreen() {
     var eqEngine by remember { mutableStateOf<Equalizer?>(null) }
     var eqStatus by remember { mutableStateOf("음악을 재생하면 기기 EQ에 연결돼요") }
     var eqEnabled by remember { mutableStateOf(true) }
+    var preampDb by remember { mutableFloatStateOf(0f) }
     var showEq by remember { mutableStateOf(false) }
     var lyricLines by remember { mutableStateOf(emptyList<LyricLine>()) }
     var lyricLabel by remember { mutableStateOf("LRC 가사 없음") }
@@ -105,18 +129,27 @@ fun KazumaMainScreen() {
         player.addListener(listener)
         onDispose { player.removeListener(listener); player.release() }
     }
-    DisposableEffect(audioSessionId) {
-        val created = if (audioSessionId != 0) runCatching { Equalizer(0, audioSessionId) }.getOrNull() else null
-        eqEngine = created
-        eqStatus = when {
-            audioSessionId == 0 -> "음악을 재생하면 기기 EQ에 연결돼요"
-            created != null -> "기기 오디오 EQ 연결됨 · ${created.numberOfBands}개 실제 밴드"
-            else -> "이 기기에서 오디오 EQ를 사용할 수 없어요"
+    DisposableEffect(audioSessionId, dspReady) {
+        if (dspReady) {
+            eqEngine = null
+            eqStatus = "Rust DSP 코어가 10밴드 EQ를 처리해요 · 재생 중 실시간"
+            onDispose { }
+        } else {
+            val created = if (audioSessionId != 0) runCatching { Equalizer(0, audioSessionId) }.getOrNull() else null
+            eqEngine = created
+            eqStatus = when {
+                audioSessionId == 0 -> "음악을 재생하면 기기 EQ에 연결돼요"
+                created != null -> "기기 오디오 EQ 연결됨 · ${created.numberOfBands}개 실제 밴드"
+                else -> "이 기기에서 오디오 EQ를 사용할 수 없어요"
+            }
+            onDispose {
+                created?.release()
+                if (eqEngine === created) eqEngine = null
+            }
         }
-        onDispose {
-            created?.release()
-            if (eqEngine === created) eqEngine = null
-        }
+    }
+    LaunchedEffect(dspProcessor, eqEnabled, preampDb, eqGains.toList()) {
+        dspProcessor.updateEq(eqGains.toList().toFloatArray(), preampDb, eqEnabled)
     }
     LaunchedEffect(eqEngine, eqEnabled, eqGains.toList()) {
         val engine = eqEngine ?: return@LaunchedEffect
@@ -223,6 +256,7 @@ fun KazumaMainScreen() {
                 }
             }
             Text(eqStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
+            Text(dspStatus, color = muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth())
             SpectrumVisualizerPanel(audioSessionId = audioSessionId, isPlaying = isPlaying)
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -244,9 +278,14 @@ fun KazumaMainScreen() {
                     EQ_FREQUENCIES_HZ.forEachIndexed { index, frequency ->
                         Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(formatFrequency(frequency), color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Slider(value = eqGains[index], onValueChange = { eqGains[index] = it }, valueRange = -12f..12f, steps = 23, enabled = eqEnabled && eqEngine != null, modifier = Modifier.width(72.dp))
+                            Slider(value = eqGains[index], onValueChange = { eqGains[index] = it }, valueRange = -12f..12f, steps = 23, enabled = eqEnabled && (eqEngine != null || dspReady), modifier = Modifier.width(72.dp))
                             Text("${eqGains[index].roundToInt()} dB", color = muted, fontSize = 10.sp)
                         }
+                    }
+                    Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("프리앰프", color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Slider(value = preampDb, onValueChange = { preampDb = it }, valueRange = -12f..6f, steps = 17, enabled = eqEnabled && dspReady, modifier = Modifier.width(72.dp))
+                        Text("${preampDb.roundToInt()} dB", color = muted, fontSize = 10.sp)
                     }
                 }
             }
