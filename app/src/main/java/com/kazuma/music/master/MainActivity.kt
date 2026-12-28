@@ -25,6 +25,11 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -109,6 +114,12 @@ fun KazumaMainScreen() {
     var lyricLabel by remember { mutableStateOf("LRC 가사 없음") }
     var scanStatus by remember { mutableStateOf("기기 음악 폴더를 훑어 라이브러리에 담을 수 있어요") }
     var scanning by remember { mutableStateOf(false) }
+    var shuffleOn by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
+    var sleepRemainingMs by remember { mutableStateOf(0L) }
+    var showSleepMenu by remember { mutableStateOf(false) }
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
@@ -122,8 +133,11 @@ fun KazumaMainScreen() {
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                selectedUri = mediaItem?.localConfiguration?.uri?.toString()
-                mediaItem?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }?.let { trackName = it }
+                val uri = mediaItem?.localConfiguration?.uri?.toString()
+                selectedUri = uri
+                val title = tracks.firstOrNull { it.uri == uri }?.title
+                    ?: mediaItem?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
+                if (title != null) trackName = title
             }
         }
         player.addListener(listener)
@@ -166,6 +180,25 @@ fun KazumaMainScreen() {
                 }
             }
         }.onFailure { eqStatus = "기기 EQ 설정을 적용하지 못했어요" }
+    }
+    LaunchedEffect(player, shuffleOn) { player.shuffleModeEnabled = shuffleOn }
+    LaunchedEffect(player, repeatMode) { player.repeatMode = repeatMode }
+    LaunchedEffect(player, playbackSpeed) { player.setPlaybackSpeed(playbackSpeed) }
+    LaunchedEffect(sleepTimerMinutes) {
+        val minutes = sleepTimerMinutes
+        if (minutes == null) {
+            sleepRemainingMs = 0L
+            return@LaunchedEffect
+        }
+        var remaining = minutes * 60_000L
+        sleepRemainingMs = remaining
+        while (remaining > 0L) {
+            delay(1000L)
+            remaining -= 1000L
+            sleepRemainingMs = remaining
+        }
+        player.pause()
+        sleepTimerMinutes = null
     }
     LaunchedEffect(player) {
         while (true) {
@@ -329,8 +362,52 @@ fun KazumaMainScreen() {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            FilledIconButton(onClick = { if (player.isPlaying) player.pause() else if (player.mediaItemCount > 0) player.play() }, modifier = Modifier.size(64.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = cyan, contentColor = Color.Black)) {
-                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "일시정지" else "재생", modifier = Modifier.size(38.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                IconButton(onClick = { shuffleOn = !shuffleOn }) {
+                    Icon(Icons.Default.Shuffle, contentDescription = if (shuffleOn) "셔플 끄기" else "셔플 켜기", tint = if (shuffleOn) cyan else muted)
+                }
+                IconButton(onClick = { player.seekToPreviousMediaItem() }, enabled = player.hasPreviousMediaItem()) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "이전 곡", tint = if (player.hasPreviousMediaItem()) Color.White else muted, modifier = Modifier.size(34.dp))
+                }
+                FilledIconButton(onClick = { if (player.isPlaying) player.pause() else if (player.mediaItemCount > 0) player.play() }, modifier = Modifier.size(64.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = cyan, contentColor = Color.Black)) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "일시정지" else "재생", modifier = Modifier.size(38.dp))
+                }
+                IconButton(onClick = { player.seekToNextMediaItem() }, enabled = player.hasNextMediaItem()) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "다음 곡", tint = if (player.hasNextMediaItem()) Color.White else muted, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = {
+                    repeatMode = when (repeatMode) {
+                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
+                    }
+                }) {
+                    Icon(if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, contentDescription = when (repeatMode) { Player.REPEAT_MODE_ONE -> "한 곡 반복" ; Player.REPEAT_MODE_ALL -> "전체 반복" ; else -> "반복 끄기" }, tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else cyan)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                TextButton(onClick = { playbackSpeed = nextPlaybackSpeed(playbackSpeed) }) {
+                    Text("재생 속도 ${formatSpeed(playbackSpeed)}", color = if (abs(playbackSpeed - 1f) > 0.001f) cyan else muted, fontSize = 12.sp)
+                }
+                Text("·", color = muted, fontSize = 12.sp)
+                TextButton(onClick = { showSleepMenu = !showSleepMenu }) {
+                    val label = if (sleepTimerMinutes != null) "취침 타이머 ${formatTime(sleepRemainingMs)} 남음" else "취침 타이머"
+                    Text(label, color = if (sleepTimerMinutes != null) cyan else muted, fontSize = 12.sp)
+                }
+            }
+            if (showSleepMenu) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    listOf(15, 30, 60).forEach { minutes ->
+                        TextButton(onClick = { sleepTimerMinutes = minutes; showSleepMenu = false }) {
+                            Text("${minutes}분 후 정지", color = cyan, fontSize = 12.sp)
+                        }
+                    }
+                    if (sleepTimerMinutes != null) {
+                        TextButton(onClick = { sleepTimerMinutes = null; showSleepMenu = false }) {
+                            Text("타이머 끄기", color = muted, fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -343,6 +420,18 @@ private fun nearestNativeBand(equalizer: Equalizer, targetHz: Int): Int? {
         val centerHz = (equalizer.getCenterFreq(band.toShort()) / 1000.0).coerceAtLeast(1.0)
         abs(ln(centerHz / targetHz.toDouble()))
     }
+}
+
+private val PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+private fun nextPlaybackSpeed(current: Float): Float {
+    val index = PLAYBACK_SPEEDS.indexOfFirst { abs(it - current) < 0.001f }
+    return PLAYBACK_SPEEDS[(index + 1).mod(PLAYBACK_SPEEDS.size)]
+}
+
+private fun formatSpeed(speed: Float): String {
+    val text = if (abs(speed * 10 - (speed * 10).roundToInt()) < 0.05f) "%.1f".format(speed) else "%.2f".format(speed)
+    return "${text}x"
 }
 
 private fun formatFrequency(frequencyHz: Int): String = if (frequencyHz >= 1000) "${frequencyHz / 1000}k" else frequencyHz.toString()
