@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +104,7 @@ fun KazumaMainScreen() {
     var tracks by remember { mutableStateOf(emptyList<LibraryTrack>()) }
     var trackName by remember { mutableStateOf("음악을 선택해 주세요") }
     var selectedUri by remember { mutableStateOf<String?>(null) }
+    var nowPlayingMeta by remember { mutableStateOf(NowPlayingMeta()) }
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
@@ -123,6 +127,16 @@ fun KazumaMainScreen() {
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
+    LaunchedEffect(selectedUri) {
+        val uri = selectedUri
+        if (uri == null) {
+            nowPlayingMeta = NowPlayingMeta()
+            return@LaunchedEffect
+        }
+        nowPlayingMeta = withContext(Dispatchers.IO) {
+            runCatching { AlbumArtLoader.load(context, uri) }.getOrDefault(NowPlayingMeta())
+        }
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
@@ -270,11 +284,16 @@ fun KazumaMainScreen() {
             Text("KAZUMA MUSIC MASTER", color = cyan, fontSize = 14.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
             Spacer(Modifier.height(16.dp))
             Box(Modifier.size(150.dp).clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Color(0xFF182536), Color(0xFF0B1018)))), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.MusicNote, contentDescription = null, tint = cyan, modifier = Modifier.size(76.dp))
+                val art = nowPlayingMeta.albumArt
+                if (art != null) {
+                    Image(bitmap = art.asImageBitmap(), contentDescription = "앨범 아트", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = cyan, modifier = Modifier.size(76.dp))
+                }
             }
             Spacer(Modifier.height(14.dp))
             Text(trackName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (player.mediaItemCount > 0) "기기에서 선택한 오디오" else "로컬 음악 플레이어", color = muted, fontSize = 13.sp)
+            Text(nowPlayingMeta.creditLine ?: if (player.mediaItemCount > 0) "기기에서 선택한 오디오" else "로컬 음악 플레이어", color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Slider(value = progress, onValueChange = { value -> if (durationMs > 0L) player.seekTo((value * durationMs).toLong()) }, enabled = durationMs > 0L, colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = cyan, inactiveTrackColor = Color(0xFF27313D)))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatTime(positionMs), color = muted, fontSize = 12.sp)
