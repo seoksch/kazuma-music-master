@@ -49,16 +49,15 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: KAZUMA Music Master v1.2.0
+          tag_name: v1.3.0
+          name: KAZUMA Music Master v1.3.0
           body: |
-            ## KAZUMA MUSIC MASTER v1.2.0
-            - 재생 컨트롤 센터: 이전 곡 · 다음 곡 버튼 추가
-            - 셔플 모드와 반복 모드(전체 반복 · 한 곡 반복) 전환 버튼
-            - 재생 속도 선택(0.75x · 1.0x · 1.25x · 1.5x · 2.0x)
-            - 취침 타이머(15 · 30 · 60분 후 자동 정지, 남은 시간 표시)
-            - 다음 곡으로 넘어갈 때 곡 제목이 라이브러리 목록 기준으로 자동 갱신
-            - Rust 네이티브 오디오 DSP 코어(10밴드 EQ · 프리앰프) 유지 · 기기 음악 스캔 · 싱크 가사(LRC) · 실시간 FFT 스펙트럼 비주얼라이저
+            ## KAZUMA MUSIC MASTER v1.3.0
+            - Now Playing 앨범 아트 표시: 재생 중인 곡의 커버 이미지를 아트워크 영역에 크게 표시
+            - 곡 정보 표시: 아티스트 · 앨범을 곡 제목 아래 한 줄로 표시
+            - 커버가 없으면 기존 KAZUMA 음표 아트워크로 그대로 표시
+            - 커버 이미지는 512px 로 줄여 디코드하고, 파일에 커버가 없으면 Android 10+ MediaStore 썸네일 사용
+            - 재생 컨트롤 센터(이전·다음 곡 · 셔플 · 반복 · 재생 속도 · 취침 타이머) 유지 · Rust DSP 10밴드 EQ · 기기 음악 스캔 · 싱크 가사(LRC) · FFT 스펙트럼 비주얼라이저
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
