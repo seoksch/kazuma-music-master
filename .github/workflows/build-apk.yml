@@ -49,15 +49,15 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0
-          name: KAZUMA Music Master v1.3.0
+          tag_name: v1.4.0
+          name: KAZUMA Music Master v1.4.0
           body: |
-            ## KAZUMA MUSIC MASTER v1.3.0
-            - Now Playing 앨범 아트 표시: 재생 중인 곡의 커버 이미지를 아트워크 영역에 크게 표시
-            - 곡 정보 표시: 아티스트 · 앨범을 곡 제목 아래 한 줄로 표시
-            - 커버가 없으면 기존 KAZUMA 음표 아트워크로 그대로 표시
-            - 커버 이미지는 512px 로 줄여 디코드하고, 파일에 커버가 없으면 Android 10+ MediaStore 썸네일 사용
-            - 재생 컨트롤 센터(이전·다음 곡 · 셔플 · 반복 · 재생 속도 · 취침 타이머) 유지 · Rust DSP 10밴드 EQ · 기기 음악 스캔 · 싱크 가사(LRC) · FFT 스펙트럼 비주얼라이저
+            ## KAZUMA MUSIC MASTER v1.4.0
+            - 재생목록(플레이리스트): 라이브러리의 곡 옆 + 버튼으로 내 재생목록에 담기
+            - 새 재생목록 만들기 · 재생목록에서 곡 빼기 · 재생목록 삭제 · 재생목록 전체 재생
+            - 재생목록은 Room DB(버전 2)에 저장되고, v1.3.0 라이브러리는 마이그레이션으로 그대로 유지
+            - 라이브러리 위 칩으로 전체 라이브러리와 내 재생목록을 오가며 재생
+            - Now Playing 앨범 아트 · 재생 컨트롤 센터 · Rust DSP 10밴드 EQ · 기기 음악 스캔 · 싱크 가사(LRC) · FFT 스펙트럼 비주얼라이저 유지
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
