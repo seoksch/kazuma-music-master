@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -100,6 +102,7 @@ fun KazumaMainScreen() {
         ExoPlayer.Builder(context.applicationContext).setRenderersFactory(renderers).build()
     }
     val dao = remember { KazumaDatabase.getInstance(context).libraryTrackDao() }
+    val playlistDao = remember { KazumaDatabase.getInstance(context).playlistDao() }
     val scope = rememberCoroutineScope()
     var tracks by remember { mutableStateOf(emptyList<LibraryTrack>()) }
     var trackName by remember { mutableStateOf("음악을 선택해 주세요") }
@@ -124,9 +127,26 @@ fun KazumaMainScreen() {
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
     var sleepRemainingMs by remember { mutableStateOf(0L) }
     var showSleepMenu by remember { mutableStateOf(false) }
+    var playlists by remember { mutableStateOf(emptyList<Playlist>()) }
+    var activePlaylist by remember { mutableStateOf<String?>(null) }
+    var playlistTracks by remember { mutableStateOf(emptyList<PlaylistTrack>()) }
+    var allPlaylistTracks by remember { mutableStateOf(emptyList<PlaylistTrack>()) }
+    var addToTrack by remember { mutableStateOf<LibraryTrack?>(null) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
+    LaunchedEffect(playlistDao) { playlistDao.observePlaylists().collect { playlists = it } }
+    LaunchedEffect(playlistDao) { playlistDao.observeAllTracks().collect { allPlaylistTracks = it } }
+    LaunchedEffect(playlistDao, activePlaylist) {
+        val name = activePlaylist
+        if (name == null) {
+            playlistTracks = emptyList()
+            return@LaunchedEffect
+        }
+        playlistDao.observeTracks(name).collect { playlistTracks = it }
+    }
     LaunchedEffect(selectedUri) {
         val uri = selectedUri
         if (uri == null) {
@@ -221,15 +241,16 @@ fun KazumaMainScreen() {
             delay(500)
         }
     }
-    fun playTrack(track: LibraryTrack) {
-        val queue = tracks.ifEmpty { listOf(track) }
-        val startIndex = queue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
+    fun playTrack(track: LibraryTrack, queue: List<LibraryTrack> = tracks) {
+        val playQueue = queue.ifEmpty { listOf(track) }
+        val startIndex = playQueue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
         selectedUri = track.uri
         trackName = track.title
-        player.setMediaItems(queue.map { MediaItem.fromUri(Uri.parse(it.uri)) }, startIndex, 0L)
+        player.setMediaItems(playQueue.map { MediaItem.fromUri(Uri.parse(it.uri)) }, startIndex, 0L)
         player.prepare()
         player.play()
     }
+    fun playlistAsTracks(items: List<PlaylistTrack>): List<LibraryTrack> = items.map { LibraryTrack(uri = it.uri, title = it.title) }
     fun scanDeviceMusic() {
         if (scanning) return
         scanning = true
@@ -354,19 +375,54 @@ fun KazumaMainScreen() {
                     else scanPermissionLauncher.launch(permission)
                 }, enabled = !scanning) { Text(if (scanning) "찾는 중…" else "기기 음악 스캔", color = cyan, fontSize = 12.sp) }
             }
-            if (tracks.isEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlaylistChip(label = "전체 라이브러리", selected = activePlaylist == null) { activePlaylist = null }
+                playlists.forEach { playlist ->
+                    PlaylistChip(label = playlist.name, selected = activePlaylist == playlist.name) {
+                        activePlaylist = if (activePlaylist == playlist.name) null else playlist.name
+                    }
+                }
+                TextButton(onClick = { newPlaylistName = ""; showNewPlaylistDialog = true }) { Text("+ 새 재생목록", color = cyan, fontSize = 12.sp) }
+            }
+            if (activePlaylist != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("재생목록 · ${playlistTracks.size}곡", color = muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { val queue = playlistAsTracks(playlistTracks); if (queue.isNotEmpty()) playTrack(queue.first(), queue) }) { Text("전체 재생", color = cyan, fontSize = 12.sp) }
+                    TextButton(onClick = {
+                        val name = activePlaylist ?: return@TextButton
+                        scope.launch(Dispatchers.IO) { playlistDao.clearTracks(name); playlistDao.deletePlaylist(name) }
+                        activePlaylist = null
+                    }) { Text("재생목록 삭제", color = muted, fontSize = 12.sp) }
+                }
+            }
+            val visibleTracks = if (activePlaylist == null) tracks else playlistAsTracks(playlistTracks)
+            if (activePlaylist == null && visibleTracks.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("음악을 추가하면 다음에도 여기서 바로 재생할 수 있어요.", color = muted, fontSize = 12.sp)
                 }
+            } else if (visibleTracks.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("이 재생목록은 비어 있어요. 라이브러리에서 곡 옆 버튼으로 담아 보세요.", color = muted, fontSize = 12.sp)
+                }
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(tracks, key = { it.uri }) { track ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (track.uri == selectedUri) Color(0xFF172432) else Color.Transparent).clickable { playTrack(track) }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    items(visibleTracks, key = { it.uri }) { track ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (track.uri == selectedUri) Color(0xFF172432) else Color.Transparent).clickable { playTrack(track, visibleTracks) }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.MusicNote, contentDescription = null, tint = if (track.uri == selectedUri) cyan else muted, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
                             Text(track.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { scope.launch(Dispatchers.IO) { dao.delete(track.uri) } }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.Delete, contentDescription = "${track.title} 삭제", tint = muted, modifier = Modifier.size(18.dp))
+                            if (activePlaylist == null) {
+                                IconButton(onClick = { newPlaylistName = ""; addToTrack = track }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "${track.title} 재생목록에 담기", tint = cyan, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            IconButton(onClick = {
+                                val name = activePlaylist
+                                scope.launch(Dispatchers.IO) {
+                                    if (name == null) dao.delete(track.uri) else playlistDao.removeTrack(name, track.uri)
+                                }
+                            }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Delete, contentDescription = if (activePlaylist == null) "${track.title} 삭제" else "${track.title} 재생목록에서 빼기", tint = muted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -429,6 +485,78 @@ fun KazumaMainScreen() {
                 }
             }
         }
+        if (showNewPlaylistDialog) {
+            AlertDialog(
+                onDismissRequest = { showNewPlaylistDialog = false },
+                containerColor = Color(0xFF121720),
+                title = { Text("새 재생목록", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, label = { Text("재생목록 이름") }, singleLine = true)
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val name = newPlaylistName.trim()
+                        if (name.isNotEmpty()) {
+                            scope.launch(Dispatchers.IO) { playlistDao.insertPlaylist(Playlist(name = name)) }
+                            activePlaylist = name
+                        }
+                        showNewPlaylistDialog = false
+                    }) { Text("만들기", color = cyan) }
+                },
+                dismissButton = { TextButton(onClick = { showNewPlaylistDialog = false }) { Text("취소", color = muted) } }
+            )
+        }
+        val addTarget = addToTrack
+        if (addTarget != null) {
+            AlertDialog(
+                onDismissRequest = { addToTrack = null },
+                containerColor = Color(0xFF121720),
+                title = { Text("재생목록에 담기", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                        Text(addTarget.title, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, label = { Text("새 재생목록 이름") }, singleLine = true)
+                        TextButton(onClick = {
+                            val name = newPlaylistName.trim()
+                            if (name.isEmpty()) return@TextButton
+                            scope.launch(Dispatchers.IO) {
+                                playlistDao.insertPlaylist(Playlist(name = name))
+                                playlistDao.addTrack(PlaylistTrack(playlistName = name, uri = addTarget.uri, title = addTarget.title))
+                            }
+                            newPlaylistName = ""
+                            addToTrack = null
+                        }) { Text("만들고 담기", color = cyan, fontSize = 12.sp) }
+                        Spacer(Modifier.height(4.dp))
+                        if (playlists.isEmpty()) {
+                            Text("아직 재생목록이 없어요. 위에서 새로 만들어 보세요.", color = muted, fontSize = 12.sp)
+                        }
+                        playlists.forEach { playlist ->
+                            val included = allPlaylistTracks.any { it.playlistName == playlist.name && it.uri == addTarget.uri }
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(playlist.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        if (included) playlistDao.removeTrack(playlist.name, addTarget.uri)
+                                        else playlistDao.addTrack(PlaylistTrack(playlistName = playlist.name, uri = addTarget.uri, title = addTarget.title))
+                                    }
+                                }) { Text(if (included) "빼기" else "담기", color = if (included) muted else cyan, fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { addToTrack = null }) { Text("닫기", color = cyan) } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(if (selected) Color(0xFF00D9FF) else Color(0xFF172432)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(label, color = if (selected) Color.Black else Color(0xFFCFE8F5), fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
 }
 
