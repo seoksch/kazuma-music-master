@@ -49,15 +49,14 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: KAZUMA Music Master v1.4.0
+          tag_name: v1.5.0
+          name: KAZUMA Music Master v1.5.0
           body: |
-            ## KAZUMA MUSIC MASTER v1.4.0
-            - 재생목록(플레이리스트): 라이브러리의 곡 옆 + 버튼으로 내 재생목록에 담기
-            - 새 재생목록 만들기 · 재생목록에서 곡 빼기 · 재생목록 삭제 · 재생목록 전체 재생
-            - 재생목록은 Room DB(버전 2)에 저장되고, v1.3.0 라이브러리는 마이그레이션으로 그대로 유지
-            - 라이브러리 위 칩으로 전체 라이브러리와 내 재생목록을 오가며 재생
-            - Now Playing 앨범 아트 · 재생 컨트롤 센터 · Rust DSP 10밴드 EQ · 기기 음악 스캔 · 싱크 가사(LRC) · FFT 스펙트럼 비주얼라이저 유지
+            ## KAZUMA MUSIC MASTER v1.5.0
+            - M3U 재생목록 가져오기: .m3u / .m3u8 파일을 골라 새 재생목록으로 담기 (파일 이름이 재생목록 이름, 겹치면 이름 뒤에 번호)
+            - M3U 재생목록 내보내기: 보고 있는 라이브러리나 재생목록을 #EXTINF 제목·길이가 들어간 .m3u 파일로 저장
+            - 가져온 곡은 라이브러리에도 함께 담겨 바로 재생 가능
+            - 재생목록 · Now Playing 앨범 아트 · 재생 컨트롤 센터 · Rust DSP 10밴드 EQ · 기기 음악 스캔 · 싱크 가사(LRC) · FFT 스펙트럼 비주얼라이저 유지
           files: app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
