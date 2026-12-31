@@ -134,6 +134,8 @@ fun KazumaMainScreen() {
     var addToTrack by remember { mutableStateOf<LibraryTrack?>(null) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var m3uStatus by remember { mutableStateOf<String?>(null) }
+    var pendingM3uExport by remember { mutableStateOf<Pair<String, String>?>(null) }
     val eqGains = remember { mutableStateListOf(*Array(EQ_FREQUENCIES_HZ.size) { 0f }) }
 
     LaunchedEffect(dao) { dao.observeAll().collect { tracks = it } }
@@ -297,6 +299,56 @@ fun KazumaMainScreen() {
             }
         }
     }
+    val m3uImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val fileName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() } ?: "가져온 재생목록.m3u"
+            m3uStatus = "M3U를 읽는 중…"
+            scope.launch {
+                val entries = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)?.use { M3uCodec.parse(M3uCodec.decodeText(it.readBytes())) } }.getOrNull()
+                }
+                if (entries == null) {
+                    m3uStatus = "M3U 파일을 읽지 못했어요"
+                    return@launch
+                }
+                if (entries.isEmpty()) {
+                    m3uStatus = "M3U 파일에서 곡을 찾지 못했어요"
+                    return@launch
+                }
+                val baseName = fileName.substringBeforeLast('.').trim().ifBlank { "가져온 재생목록" }
+                val taken = playlists.map { it.name }.toSet()
+                var targetName = baseName
+                var suffix = 2
+                while (targetName in taken) {
+                    targetName = "$baseName ($suffix)"
+                    suffix++
+                }
+                withContext(Dispatchers.IO) {
+                    playlistDao.insertPlaylist(Playlist(name = targetName))
+                    entries.forEach { entry ->
+                        val trackUri = M3uCodec.toTrackUri(entry.location)
+                        playlistDao.addTrack(PlaylistTrack(playlistName = targetName, uri = trackUri, title = entry.title))
+                        dao.upsert(LibraryTrack(uri = trackUri, title = entry.title, durationMs = entry.durationMs))
+                    }
+                }
+                activePlaylist = targetName
+                m3uStatus = "M3U에서 ${entries.size}곡을 '$targetName' 재생목록으로 가져왔어요"
+            }
+        }
+    }
+    val m3uExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri: Uri? ->
+        val pending = pendingM3uExport
+        pendingM3uExport = null
+        if (uri != null && pending != null) {
+            val saved = runCatching {
+                val stream = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
+                stream.use { it.write(pending.second.toByteArray(Charsets.UTF_8)) }
+                true
+            }.getOrDefault(false)
+            m3uStatus = if (saved) "M3U 파일을 저장했어요 · ${pending.first}" else "M3U 파일을 저장하지 못했어요"
+        }
+    }
     val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val cyan = Color(0xFF00D9FF)
     val muted = Color(0xFF9AA6B5)
@@ -396,6 +448,31 @@ fun KazumaMainScreen() {
                 }
             }
             val visibleTracks = if (activePlaylist == null) tracks else playlistAsTracks(playlistTracks)
+            fun exportVisibleM3u() {
+                val list = visibleTracks
+                if (list.isEmpty()) {
+                    m3uStatus = "내보낼 곡이 없어요"
+                    return
+                }
+                val libraryByUri = tracks.associateBy { it.uri }
+                val label = activePlaylist ?: "KAZUMA 라이브러리"
+                val fileName = label.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim().ifBlank { "KAZUMA" } + ".m3u"
+                val entries = list.map { track ->
+                    val duration = track.durationMs.takeIf { it > 0L } ?: libraryByUri[track.uri]?.durationMs ?: 0L
+                    M3uEntry(location = track.uri, title = track.title, durationMs = duration)
+                }
+                pendingM3uExport = fileName to M3uCodec.write(entries)
+                m3uExportLauncher.launch(fileName)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { m3uImportPicker.launch(arrayOf("*/*")) }) { Text("M3U 가져오기", color = cyan, fontSize = 12.sp) }
+                Text("·", color = muted, fontSize = 12.sp)
+                TextButton(onClick = { exportVisibleM3u() }, enabled = visibleTracks.isNotEmpty()) {
+                    Text(if (activePlaylist == null) "라이브러리 M3U 내보내기" else "이 재생목록 M3U 내보내기", color = if (visibleTracks.isEmpty()) muted else cyan, fontSize = 12.sp)
+                }
+                val status = m3uStatus
+                if (status != null) Text(status, color = muted, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+            }
             if (activePlaylist == null && visibleTracks.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("음악을 추가하면 다음에도 여기서 바로 재생할 수 있어요.", color = muted, fontSize = 12.sp)
