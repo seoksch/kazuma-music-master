@@ -1,10 +1,12 @@
 package com.kazuma.music.master
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.audiofx.Equalizer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,11 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,7 +82,7 @@ fun KazumaPlayerTheme(content: @Composable () -> Unit) {
 @Composable
 fun KazumaMainScreen() {
     val context = LocalContext.current
-    val dspProcessor = remember { RustDspAudioProcessor() }
+    val dspProcessor = PlaybackEngine.dspProcessor
     val dspReady = NativeDsp.ready
     val dspStatus = remember {
         when {
@@ -90,16 +91,12 @@ fun KazumaMainScreen() {
             else -> "Rust DSP 코어 v${NativeDsp.version} · ${NativeDsp.abi} · 자가진단 통과"
         }
     }
-    val player = remember {
-        val renderers = object : DefaultRenderersFactory(context.applicationContext) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context)
-                    .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain(dspProcessor))
-                    .setEnableFloatOutput(false)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .build()
-        }
-        ExoPlayer.Builder(context.applicationContext).setRenderersFactory(renderers).build()
+    val player = remember { PlaybackEngine.get(context) }
+    // 백그라운드 재생 서비스(MediaSession)에 연결한다. 재생 중이면 알림·잠금 화면·헤드폰 컨트롤이 뜬다.
+    DisposableEffect(context) {
+        val sessionToken = SessionToken(context, ComponentName(context, KazumaPlaybackService::class.java))
+        val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
+        onDispose { MediaController.releaseFuture(controllerFuture) }
     }
     val dao = remember { KazumaDatabase.getInstance(context).libraryTrackDao() }
     val playlistDao = remember { KazumaDatabase.getInstance(context).playlistDao() }
@@ -177,7 +174,7 @@ fun KazumaMainScreen() {
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener); player.release() }
+        onDispose { player.removeListener(listener) }
     }
     DisposableEffect(audioSessionId, dspReady) {
         if (dspReady) {
@@ -243,14 +240,21 @@ fun KazumaMainScreen() {
             delay(500)
         }
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     fun playTrack(track: LibraryTrack, queue: List<LibraryTrack> = tracks) {
         val playQueue = queue.ifEmpty { listOf(track) }
         val startIndex = playQueue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
         selectedUri = track.uri
         trackName = track.title
-        player.setMediaItems(playQueue.map { MediaItem.fromUri(Uri.parse(it.uri)) }, startIndex, 0L)
+        player.setMediaItems(playQueue.map { mediaItemFor(it.uri, it.title) }, startIndex, 0L)
         player.prepare()
         player.play()
+        askNotificationPermission()
     }
     fun playlistAsTracks(items: List<PlaylistTrack>): List<LibraryTrack> = items.map { LibraryTrack(uri = it.uri, title = it.title) }
     fun scanDeviceMusic() {
@@ -278,9 +282,10 @@ fun KazumaMainScreen() {
             val title = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "선택한 음악"
             selectedUri = uri.toString()
             trackName = title
-            player.setMediaItem(MediaItem.fromUri(uri))
+            player.setMediaItem(mediaItemFor(uri.toString(), title))
             player.prepare()
             player.play()
+            askNotificationPermission()
             scope.launch(Dispatchers.IO) { dao.upsert(LibraryTrack(uri.toString(), title)) }
         }
     }
@@ -521,7 +526,13 @@ fun KazumaMainScreen() {
                 IconButton(onClick = { player.seekToPreviousMediaItem() }, enabled = player.hasPreviousMediaItem()) {
                     Icon(Icons.Default.SkipPrevious, contentDescription = "이전 곡", tint = if (player.hasPreviousMediaItem()) Color.White else muted, modifier = Modifier.size(34.dp))
                 }
-                FilledIconButton(onClick = { if (player.isPlaying) player.pause() else if (player.mediaItemCount > 0) player.play() }, modifier = Modifier.size(64.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = cyan, contentColor = Color.Black)) {
+                FilledIconButton(onClick = {
+                    if (player.isPlaying) player.pause()
+                    else if (player.mediaItemCount > 0) {
+                        player.play()
+                        askNotificationPermission()
+                    }
+                }, modifier = Modifier.size(64.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = cyan, contentColor = Color.Black)) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "일시정지" else "재생", modifier = Modifier.size(38.dp))
                 }
                 IconButton(onClick = { player.seekToNextMediaItem() }, enabled = player.hasNextMediaItem()) {
@@ -635,6 +646,17 @@ private fun PlaylistChip(label: String, selected: Boolean, onClick: () -> Unit) 
     ) {
         Text(label, color = if (selected) Color.Black else Color(0xFFCFE8F5), fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
+}
+
+/** 알림·잠금 화면에 곡 제목과 아티스트가 보이도록 MediaMetadata 를 붙인 재생 항목. */
+private fun mediaItemFor(uri: String, title: String): MediaItem {
+    val separator = title.indexOf(" · ")
+    val metadata = MediaMetadata.Builder().setTitle(if (separator > 0) title.substring(0, separator) else title)
+    if (separator > 0) metadata.setArtist(title.substring(separator + 3))
+    return MediaItem.Builder()
+        .setUri(Uri.parse(uri))
+        .setMediaMetadata(metadata.build())
+        .build()
 }
 
 private fun nearestNativeBand(equalizer: Equalizer, targetHz: Int): Int? {
